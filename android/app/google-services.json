@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "898778885970",
+    "project_id": "suvidha-otp-9c9f5",
+    "storage_bucket": "suvidha-otp-9c9f5.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:898778885970:android:c10e53886528491d6c948b",
+        "android_client_info": {
+          "package_name": "com.suvidhasolution.sman"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD4GRalrJIouZwEhnWgYWLbtYBdj8__SUg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:898778885970:android:7646dfab3643a4fc6c948b",
+        "android_client_info": {
+          "package_name": "com.suvidhasolution.user"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD4GRalrJIouZwEhnWgYWLbtYBdj8__SUg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
