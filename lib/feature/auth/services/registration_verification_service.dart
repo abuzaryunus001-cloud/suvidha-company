@@ -69,7 +69,7 @@ class RegistrationVerificationService {
       Map<String, dynamic> payload,
       ) async {
     try {
-      final response = await _api.postData(path, payload);
+      final response = await _api.postData(path, payload, sensitive: true);
       final dynamic raw = response.body;
       final Map<String, dynamic> body = raw is Map
           ? Map<String, dynamic>.from(raw)

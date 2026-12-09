@@ -243,6 +243,11 @@ class SplashScreenState extends State<SplashScreen> {
         }
         break;
 
+      case "booking_request":
+        // Open Home so the technician sees the matching new lead card.
+        Get.offAllNamed(RouteHelper.getInitialRoute());
+        break;
+
       case "privacy_policy":
         Get.offAllNamed(
           RouteHelper.getHtmlRoute(

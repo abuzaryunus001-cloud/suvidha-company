@@ -1,12 +1,32 @@
 import 'package:get/get.dart';
 import 'package:demandium_serviceman/utils/core_export.dart';
 import 'package:demandium_serviceman/feature/wallet/controller/wallet_controller.dart';
+import 'package:demandium_serviceman/feature/wallet/model/wallet_razorpay_checkout.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 
-class WalletScreen extends StatelessWidget {
-  static const double _fixedRechargeAmount = 1000;
+class WalletScreen extends StatefulWidget {
+  static const double fixedRechargeAmount = 1000;
 
   const WalletScreen({super.key});
+
+  @override
+  State<WalletScreen> createState() => _WalletScreenState();
+}
+
+class _WalletScreenState extends State<WalletScreen> {
+  static const double _fixedRechargeAmount = WalletScreen.fixedRechargeAmount;
+
+  final TextEditingController _amountController = TextEditingController(
+    text: _fixedRechargeAmount.toStringAsFixed(0),
+  );
+  Razorpay? _razorpay;
+
+  @override
+  void dispose() {
+    _razorpay?.clear();
+    _amountController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -14,43 +34,55 @@ class WalletScreen extends StatelessWidget {
       appBar: CustomAppBar(title: "My Wallet"),
       body: GetBuilder<WalletController>(
         builder: (controller) {
-          if (controller.isLoading) {
+          if (controller.isWalletLoading && controller.transactionList.isEmpty) {
             return const Center(child: CircularProgressIndicator());
           }
-          return RefreshIndicator(
-            onRefresh: () async {
-              await controller.getWalletData();
-            },
-            child: SingleChildScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              child: Padding(
-                padding: const EdgeInsets.all(Dimensions.paddingSizeDefault),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildBalanceSection(context, controller),
-                    const SizedBox(height: Dimensions.paddingSizeLarge),
-                    Text(
-                      "Recharge Wallet",
-                      style: robotoMedium.copyWith(
-                        fontSize: Dimensions.fontSizeLarge,
-                      ),
+          return Stack(
+            children: [
+              RefreshIndicator(
+                onRefresh: () async {
+                  await controller.getWalletData();
+                },
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.all(Dimensions.paddingSizeDefault),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _buildBalanceSection(context, controller),
+                        const SizedBox(height: Dimensions.paddingSizeLarge),
+                        Text(
+                          "Recharge Wallet",
+                          style: robotoMedium.copyWith(
+                            fontSize: Dimensions.fontSizeLarge,
+                          ),
+                        ),
+                        const SizedBox(height: Dimensions.paddingSizeSmall),
+                        _buildRechargeSection(controller),
+                        const SizedBox(height: Dimensions.paddingSizeLarge),
+                        Text(
+                          "Transaction History",
+                          style: robotoMedium.copyWith(
+                            fontSize: Dimensions.fontSizeLarge,
+                          ),
+                        ),
+                        const SizedBox(height: Dimensions.paddingSizeSmall),
+                        _buildTransactionHistory(controller),
+                      ],
                     ),
-                    const SizedBox(height: Dimensions.paddingSizeSmall),
-                    _buildRechargeSection(controller),
-                    const SizedBox(height: Dimensions.paddingSizeLarge),
-                    Text(
-                      "Transaction History",
-                      style: robotoMedium.copyWith(
-                        fontSize: Dimensions.fontSizeLarge,
-                      ),
-                    ),
-                    const SizedBox(height: Dimensions.paddingSizeSmall),
-                    _buildTransactionHistory(controller),
-                  ],
+                  ),
                 ),
               ),
-            ),
+              if (controller.isPaymentBusy)
+                const Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: LinearProgressIndicator(minHeight: 3),
+                ),
+            ],
           );
         },
       ),
@@ -111,13 +143,10 @@ class WalletScreen extends StatelessWidget {
   }
 
   Widget _buildRechargeSection(WalletController controller) {
-    final TextEditingController amountController = TextEditingController(
-      text: _fixedRechargeAmount.toStringAsFixed(0),
-    );
     return Container(
       padding: const EdgeInsets.all(Dimensions.paddingSizeDefault),
       decoration: BoxDecoration(
-        color: Theme.of(Get.context!).cardColor,
+        color: Theme.of(context).cardColor,
         borderRadius: BorderRadius.circular(Dimensions.radiusDefault),
         boxShadow: const [
           BoxShadow(color: Colors.black12, blurRadius: 5, spreadRadius: 1),
@@ -129,7 +158,7 @@ class WalletScreen extends StatelessWidget {
           CustomTextField(
             title: "Amount",
             hintText: "Recharge Rs. ${_fixedRechargeAmount.toStringAsFixed(0)}",
-            controller: amountController,
+            controller: _amountController,
             inputType: TextInputType.number,
           ),
           const SizedBox(height: Dimensions.paddingSizeSmall),
@@ -137,26 +166,28 @@ class WalletScreen extends StatelessWidget {
             "Only become a partner please maintain ${_fixedRechargeAmount.toStringAsFixed(0)} amount in your wallet.",
             textAlign: TextAlign.center,
             style: robotoRegular.copyWith(
-              color: Theme.of(Get.context!).primaryColor,
+              color: Theme.of(context).primaryColor,
               fontSize: Dimensions.fontSizeSmall,
             ),
           ),
           const SizedBox(height: Dimensions.paddingSizeDefault),
           CustomButton(
             btnTxt: "Recharge Rs. ${_fixedRechargeAmount.toStringAsFixed(0)}",
-            onPressed: () {
-              if (amountController.text.isNotEmpty) {
-                double? amount = double.tryParse(amountController.text);
-                if (amount != null && amount > 0) {
-                  _startRazorpayPayment(controller, amount);
-                  amountController.clear();
-                } else {
-                  showCustomSnackBar("Invalid Amount");
-                }
-              } else {
-                showCustomSnackBar("Please enter amount");
-              }
-            },
+            onPressed: controller.isPaymentBusy
+                ? null
+                : () {
+                    final String text = _amountController.text.trim();
+                    if (text.isEmpty) {
+                      showCustomSnackBar("Please enter amount");
+                      return;
+                    }
+                    final double? amount = double.tryParse(text);
+                    if (amount == null || amount <= 0) {
+                      showCustomSnackBar("Invalid Amount");
+                      return;
+                    }
+                    _startRazorpayPayment(controller, amount);
+                  },
           ),
         ],
       ),
@@ -166,44 +197,62 @@ class WalletScreen extends StatelessWidget {
   void _startRazorpayPayment(WalletController controller, double amount) {
     controller.createRazorpayOrder(
       amount,
-      onSuccess: (orderId, key) {
-        Razorpay razorpay = Razorpay();
+      onSuccess: (WalletRazorpayCheckout checkout) {
+        _razorpay?.clear();
+        final razorpay = Razorpay();
+        _razorpay = razorpay;
+
         final user = Get.find<UserController>().userInfo;
-        var options = {
-          'key': key,
-          'amount': (amount * 100).toInt(),
+        final options = {
+          'key': checkout.key,
+          'amount': checkout.amountPaise,
           'name': AppConstants.appName,
           'description': 'Wallet Recharge',
-          'order_id': orderId,
+          'order_id': checkout.orderId,
           'retry': {'enabled': true, 'max_count': 1},
           'send_sms_hash': true,
           'prefill': {
             'contact': user.phone ?? '',
             'email': user.email ?? '',
           },
-          'external': {
-            'wallets': ['paytm'],
-          },
         };
 
         razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, (
           PaymentSuccessResponse response,
         ) async {
-          final bool isVerified = await controller.verifyRazorpayPayment({
-            'razorpay_order_id': response.orderId,
-            'razorpay_payment_id': response.paymentId,
-            'razorpay_signature': response.signature,
-            'amount': amount,
-          });
-          _showPaymentResultDialog(isSuccess: isVerified);
+          if (response.orderId == null ||
+              response.paymentId == null ||
+              response.signature == null) {
+            showCustomSnackBar(
+              'Payment could not be confirmed. Please contact support.',
+            );
+            _showPaymentResultDialog(isSuccess: false, amount: amount);
+            razorpay.clear();
+            return;
+          }
+
+          final bool isVerified = await controller.verifyRazorpayPayment(
+            orderId: response.orderId!,
+            paymentId: response.paymentId!,
+            signature: response.signature!,
+          );
+          _showPaymentResultDialog(isSuccess: isVerified, amount: amount);
           razorpay.clear();
         });
 
         razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, (
           PaymentFailureResponse response,
         ) {
-          showCustomSnackBar("Payment Failed: ${response.message}");
-          _showPaymentResultDialog(isSuccess: false);
+          if (response.code == Razorpay.PAYMENT_CANCELLED) {
+            showCustomSnackBar(
+              'Payment cancelled. You have not been charged.',
+            );
+          } else {
+            showCustomSnackBar(
+              "Payment Failed: ${response.message ?? 'Please try again.'}",
+            );
+          }
+          _showPaymentResultDialog(isSuccess: false, amount: amount);
           razorpay.clear();
         });
 
@@ -213,7 +262,6 @@ class WalletScreen extends StatelessWidget {
           showCustomSnackBar(
             "External Wallet Selected: ${response.walletName}",
           );
-          razorpay.clear();
         });
 
         try {
@@ -225,7 +273,11 @@ class WalletScreen extends StatelessWidget {
     );
   }
 
-  void _showPaymentResultDialog({required bool isSuccess}) {
+  void _showPaymentResultDialog({
+    required bool isSuccess,
+    required double amount,
+  }) {
+    final String amountLabel = amount.toStringAsFixed(0);
     Get.dialog(
       AlertDialog(
         shape: RoundedRectangleBorder(
@@ -252,8 +304,8 @@ class WalletScreen extends StatelessWidget {
             const SizedBox(height: Dimensions.paddingSizeSmall),
             Text(
               isSuccess
-                  ? "Rs. ${_fixedRechargeAmount.toStringAsFixed(0)} recharge successful hai."
-                  : "Rs. ${_fixedRechargeAmount.toStringAsFixed(0)} recharge failed hai. Please try again.",
+                  ? "Rs. $amountLabel recharge successful hai."
+                  : "Rs. $amountLabel recharge failed hai. Please try again.",
               textAlign: TextAlign.center,
               style: robotoRegular.copyWith(
                 fontSize: Dimensions.fontSizeDefault,
@@ -275,7 +327,7 @@ class WalletScreen extends StatelessWidget {
           child: Text(
             "No transactions yet",
             style: robotoRegular.copyWith(
-              color: Theme.of(Get.context!).disabledColor,
+              color: Theme.of(context).disabledColor,
             ),
           ),
         ),

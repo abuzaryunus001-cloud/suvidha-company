@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:async';
 import 'package:demandium_serviceman/common/widgets/demo_reset_dialog_widget.dart';
 import 'package:demandium_serviceman/utils/core_export.dart';
+import 'package:demandium_serviceman/feature/leads/controller/lead_controller.dart';
 import 'dart:typed_data';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
@@ -14,6 +15,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class NotificationHelper {
   static const String _leadAlertKey = 'lead_alert_enabled';
+
+  /// Shown for every new eligible lead (local + FCM).
+  static const String newLeadTitle = 'New Service Lead Available!';
+
+  /// Dedicated channel for background/terminated lead pushes (immutable after
+  /// create — bump id when sound/importance must change).
+  static const String leadSoundChannelId = 'booking_channel_sound_v2';
+  static const String leadSilentChannelId = 'booking_channel_silent_v3';
+  static const String leadSoundResource = 'lead_alert';
+  static const Duration leadRingDuration = Duration(seconds: 5);
 
   static Future<bool> isLeadAlertEnabled() async {
     final prefs = await SharedPreferences.getInstance();
@@ -70,7 +81,7 @@ class NotificationHelper {
     bool shouldRing = false;
     for (final String id in openLeadIds) {
       if (!await markLeadAlerted(id)) continue; // already alerted before
-      final String title = titleFor(id);
+      final String title = newLeadTitle;
       final String body = bodyFor(id);
       await showBigTextNotification(
         title: title,
@@ -87,7 +98,24 @@ class NotificationHelper {
       shouldRing = true;
     }
     if (shouldRing && await isLeadAlertEnabled()) {
-      startRinging(); // not awaited: automatically stops after 5 seconds
+      startRinging(); // not awaited: automatically stops after leadRingDuration
+    }
+  }
+
+  /// Opens Home and refreshes leads after a lead notification tap.
+  static Future<void> openLeadFromNotification({String? bookingId}) async {
+    stopRinging();
+    try {
+      if (Get.currentRoute != RouteHelper.getInitialRoute()) {
+        Get.offAllNamed(RouteHelper.getInitialRoute());
+      }
+      if (Get.isRegistered<LeadController>()) {
+        await Get.find<LeadController>().refreshAll(silent: true);
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('openLeadFromNotification error: $e');
+      }
     }
   }
 
@@ -108,6 +136,7 @@ class NotificationHelper {
         flutterLocalNotificationsPlugin.resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>();
         if (androidPlugin != null) {
+          await androidPlugin.requestNotificationsPermission();
           const AndroidNotificationChannel bookingChannel = AndroidNotificationChannel(
             'booking_channel',
             'Booking Alert',
@@ -117,7 +146,7 @@ class NotificationHelper {
             sound: RawResourceAndroidNotificationSound('notification'),
           );
           const AndroidNotificationChannel silentBookingChannel = AndroidNotificationChannel(
-            'booking_channel_silent_v3',
+            leadSilentChannelId,
             'Booking Alert (Silent)',
             description: 'Silent lead notifications when lead alerts are disabled or handled in foreground',
             importance: Importance.max,
@@ -125,12 +154,12 @@ class NotificationHelper {
             enableVibration: false,
           );
           const AndroidNotificationChannel backgroundLeadSoundChannel = AndroidNotificationChannel(
-            'booking_channel_sound_v1',
+            leadSoundChannelId,
             'New Lead Alert',
-            description: 'Short sound for new leads received while the app is in background',
+            description: '3–5 second sound for new leads in background or when the app is closed',
             importance: Importance.max,
             playSound: true,
-            sound: RawResourceAndroidNotificationSound('notification'),
+            sound: RawResourceAndroidNotificationSound(leadSoundResource),
           );
           const AndroidNotificationChannel generalChannel = AndroidNotificationChannel(
             'demandium',
@@ -188,9 +217,13 @@ class NotificationHelper {
           }
           else if(notificationBody.notificationType=='booking_request' && notificationBody.bookingId!=null && notificationBody.bookingId!=''){
             if (notificationResponse.actionId == 'accept_action') {
-              Get.find<DashboardController>().acceptBooking(notificationBody.bookingId!);
+              await Get.find<DashboardController>().acceptBooking(notificationBody.bookingId!);
+              await openLeadFromNotification(bookingId: notificationBody.bookingId);
             } else if (notificationResponse.actionId == 'decline_action') {
-              Get.find<BookingDetailsController>().ignoreBookingRequest(notificationBody.bookingId!);
+              await Get.find<BookingDetailsController>().ignoreBookingRequest(notificationBody.bookingId!);
+              await openLeadFromNotification(bookingId: notificationBody.bookingId);
+            } else {
+              await openLeadFromNotification(bookingId: notificationBody.bookingId);
             }
           }
           else if(notificationBody.notificationType=='booking' && notificationBody.bookingId!=null && notificationBody.bookingId!=''){
@@ -257,6 +290,12 @@ class NotificationHelper {
       else if(message.data['type']=='booking'){
         NotificationHelper.showNotification(message,flutterLocalNotificationsPlugin,false);
       }
+      else if(message.data['type'] == 'booking_request'){
+        NotificationHelper.showNotification(message, flutterLocalNotificationsPlugin, false);
+        if (Get.isRegistered<LeadController>()) {
+          Get.find<LeadController>().refreshAll(silent: true);
+        }
+      }
       else if((message.data['type']=='maintenance')){
         Get.find<SplashController>().getConfigData();
       }
@@ -300,6 +339,9 @@ class NotificationHelper {
               fromNotification: "fromNotification",
             ));
           }
+          else if(notificationBody.notificationType=='booking_request'){
+            openLeadFromNotification(bookingId: notificationBody.bookingId);
+          }
           else if(notificationBody.notificationType=='booking' && notificationBody.bookingId!=null && notificationBody.bookingId!=''){
             Get.toNamed(RouteHelper.getBookingDetailsRoute(
               bookingId: notificationBody.bookingId!,
@@ -324,7 +366,7 @@ class NotificationHelper {
     });
   }
 
-  static Future<void> showNotification(RemoteMessage message, FlutterLocalNotificationsPlugin fln, bool data) async {
+  static Future<void> showNotification(RemoteMessage message, FlutterLocalNotificationsPlugin fln, bool isBackground) async {
     if (message.data['type'] == 'booking_request') {
       final String? leadId = message.data['booking_id']?.toString();
       if (leadId != null && leadId.isNotEmpty && !await markLeadAlerted(leadId)) {
@@ -335,36 +377,58 @@ class NotificationHelper {
       String? title;
       String? body;
       String? image;
-      String playLoad = jsonEncode(message.data);
+      final Map<String, dynamic> payloadData = Map<String, dynamic>.from(message.data);
+      if (payloadData['type'] == 'booking_request') {
+        payloadData['title'] = newLeadTitle;
+        final String category = (payloadData['service_name'] ??
+                payloadData['category_name'] ??
+                payloadData['sub_category_name'] ??
+                '')
+            .toString()
+            .trim();
+        if (category.isNotEmpty) {
+          payloadData['body'] =
+              'New $category lead is available in your area.';
+        } else if ((payloadData['body'] ?? '').toString().trim().isEmpty) {
+          payloadData['body'] =
+              'A new service lead matching your categories is available.';
+        }
+        payloadData.remove('customer_phone');
+        payloadData.remove('customer_address');
+        payloadData.remove('phone');
+        payloadData.remove('address');
+      }
+      final String playLoad = jsonEncode(payloadData);
 
-      title = message.data['title']?.replaceAll('_', ' ').toString().capitalize;
-      body = message.data['body'];
-      image = (message.data['image'] != null && message.data['image'].isNotEmpty)
-          ? message.data['image'].startsWith('http') ? message.data['image']
-          : '${AppConstants.baseUrl}/storage/app/public/notification/${message.data['image']}' : null;
+      title = payloadData['type'] == 'booking_request'
+          ? newLeadTitle
+          : payloadData['title']?.toString().replaceAll('_', ' ').toString().capitalize;
+      body = payloadData['body']?.toString();
+      image = (payloadData['image'] != null && payloadData['image'].toString().isNotEmpty)
+          ? payloadData['image'].toString().startsWith('http') ? payloadData['image'].toString()
+          : '${AppConstants.baseUrl}/storage/app/public/notification/${payloadData['image']}' : null;
 
       if(image != null && image.isNotEmpty) {
         try{
           await showBigPictureNotificationHiddenLargeIcon(
-            title!, body!, playLoad, image, fln, message.data['type'],
-            isBackground: data,
+            title!, body!, playLoad, image, fln, payloadData['type']?.toString(),
+            isBackground: isBackground,
           );
         }catch(e) {
           await showBigTextNotification(
             title: title!, body: body ?? '', payload: playLoad,
-            fln: fln, type: message.data['type'], isBackground: data,
+            fln: fln, type: payloadData['type']?.toString(), isBackground: isBackground,
           );
         }
       }else {
         await showBigTextNotification(
           title: title ?? "", body: body ?? '', payload: playLoad,
-          fln: fln, type: message.data['type'], isBackground: data,
+          fln: fln, type: payloadData['type']?.toString(), isBackground: isBackground,
         );
       }
-      // Foreground: play the in-app ringtone. Background: Android plays the
-      // short sound from the selected notification channel instead.
-      if (message.data['type'] == 'booking_request' &&
-          !data && await isLeadAlertEnabled()) {
+      // Foreground: ~5s in-app ringtone. Background/terminated: channel sound.
+      if (payloadData['type'] == 'booking_request' &&
+          !isBackground && await isLeadAlertEnabled()) {
         await startRinging();
       }
     }
@@ -401,13 +465,13 @@ class NotificationHelper {
         isBookingRequest && isBackground && leadAlertEnabled;
     final String channelId = isBookingRequest
         ? (useBackgroundLeadSound
-        ? 'booking_channel_sound_v1'
-        : 'booking_channel_silent_v3')
+        ? leadSoundChannelId
+        : leadSilentChannelId)
         : (isBooking ? 'booking_channel' : 'demandium');
 
     AndroidNotificationDetails androidPlatformChannelSpecifics = AndroidNotificationDetails(
       channelId,
-      isBookingRequest ? 'Booking Alert (Silent)' : (isBooking ? "Booking Alert" : AppConstants.appName),
+      isBookingRequest ? (useBackgroundLeadSound ? 'New Lead Alert' : 'Booking Alert (Silent)') : (isBooking ? "Booking Alert" : AppConstants.appName),
       channelDescription: isBooking ? "Notifications for new bookings" : "General notifications",
       importance: Importance.max,
       styleInformation: bigTextStyleInformation,
@@ -416,7 +480,7 @@ class NotificationHelper {
       vibrationPattern: isBooking && !isBookingRequest ? Int64List.fromList([0, 1000, 500, 1000, 500, 1000, 500, 1000, 500, 1000, 500, 1000, 500, 1000, 500, 1000]) : null,
       enableVibration: !isBookingRequest,
       sound: isBookingRequest
-          ? (useBackgroundLeadSound ? const RawResourceAndroidNotificationSound('notification') : null)
+          ? (useBackgroundLeadSound ? const RawResourceAndroidNotificationSound(leadSoundResource) : null)
           : const RawResourceAndroidNotificationSound('notification'),
       additionalFlags: isBookingRequest ? Int32List.fromList([4]) : null,
       fullScreenIntent: isBookingRequest,
@@ -467,13 +531,13 @@ class NotificationHelper {
         isBookingRequest && isBackground && leadAlertEnabled;
     final String channelId = isBookingRequest
         ? (useBackgroundLeadSound
-        ? 'booking_channel_sound_v1'
-        : 'booking_channel_silent_v3')
+        ? leadSoundChannelId
+        : leadSilentChannelId)
         : (isBooking ? 'booking_channel' : 'demandium');
 
     final AndroidNotificationDetails androidPlatformChannelSpecifics = AndroidNotificationDetails(
       channelId,
-      isBookingRequest ? 'Booking Alert (Silent)' : (isBooking ? "Booking Alert" : AppConstants.appName),
+      isBookingRequest ? (useBackgroundLeadSound ? 'New Lead Alert' : 'Booking Alert (Silent)') : (isBooking ? "Booking Alert" : AppConstants.appName),
       channelDescription: isBooking ? "Notifications for new bookings" : "General notifications",
       largeIcon: FilePathAndroidBitmap(largeIconPath),
       priority: Priority.max,
@@ -483,7 +547,7 @@ class NotificationHelper {
       styleInformation: bigPictureStyleInformation,
       importance: Importance.max,
       sound: isBookingRequest
-          ? (useBackgroundLeadSound ? const RawResourceAndroidNotificationSound('notification') : null)
+          ? (useBackgroundLeadSound ? const RawResourceAndroidNotificationSound(leadSoundResource) : null)
           : const RawResourceAndroidNotificationSound('notification'),
       additionalFlags: isBookingRequest ? Int32List.fromList([4]) : null,
       fullScreenIntent: isBookingRequest,
@@ -546,11 +610,11 @@ class NotificationHelper {
     try {
       _audioPlayer = AudioPlayer();
       await _audioPlayer!.setReleaseMode(ReleaseMode.loop);
-      await _audioPlayer!.play(AssetSource('notification.mp3'));
+      await _audioPlayer!.play(AssetSource('lead_alert.wav'));
 
       // Stop automatically after 5 seconds, or earlier if stopRinging is called.
       await Future.any<void>([
-        Future.delayed(const Duration(seconds: 5)),
+        Future.delayed(leadRingDuration),
         stopCompleter.future,
       ]);
     } catch (e) {
@@ -630,7 +694,7 @@ Future<void> myBackgroundMessageHandler(RemoteMessage message) async {
         AndroidFlutterLocalNotificationsPlugin>();
     await androidPlugin?.createNotificationChannel(
       const AndroidNotificationChannel(
-        'booking_channel_silent_v3',
+        NotificationHelper.leadSilentChannelId,
         'Booking Alert (Silent)',
         description: 'Silent lead notifications when lead alerts are disabled or handled in foreground',
         importance: Importance.max,
@@ -640,12 +704,12 @@ Future<void> myBackgroundMessageHandler(RemoteMessage message) async {
     );
     await androidPlugin?.createNotificationChannel(
       const AndroidNotificationChannel(
-        'booking_channel_sound_v1',
+        NotificationHelper.leadSoundChannelId,
         'New Lead Alert',
-        description: 'Short sound for new leads received while the app is in background',
+        description: '3-5 second sound for new leads in background or when the app is closed',
         importance: Importance.max,
         playSound: true,
-        sound: RawResourceAndroidNotificationSound('notification'),
+        sound: RawResourceAndroidNotificationSound(NotificationHelper.leadSoundResource),
       ),
     );
 

@@ -101,8 +101,6 @@ class DashboardController extends GetxController implements GetxService {
     } else {
       ApiChecker.checkApi(response);
     }
-    print("_booking ${_booking.length}");
-    print("_providerBookingRequests ${_providerBookingRequests.length}");
     _isLoading = false;
     update();
   }

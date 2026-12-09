@@ -53,7 +53,7 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
   void _loadData() {
     Get.find<DashboardController>().getDashboardData(reload: false);
     Get.find<UserController>().getUserInfo();
-    Get.find<lead.LeadController>().getLeads(1, reload: true);
+    Get.find<lead.LeadController>().refreshAll();
 
     Get.find<DashboardController>().changeToYearlyEarnStatisticsChart(
       EarningType.monthly,
@@ -318,7 +318,7 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
                             ),
                             SizedBox(height: 3),
                             Text(
-                              '10%',
+                              '${AppConstants.technicianCommissionPercent}%',
                               style: TextStyle(
                                 fontSize: 22,
                                 color: Colors.white,
