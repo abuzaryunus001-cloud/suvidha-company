@@ -182,8 +182,10 @@ class _WalletScreenState extends State<WalletScreen> {
                       return;
                     }
                     final double? amount = double.tryParse(text);
-                    if (amount == null || amount <= 0) {
-                      showCustomSnackBar("Invalid Amount");
+                    if (amount == null || amount < _fixedRechargeAmount) {
+                      showCustomSnackBar(
+                        "Minimum wallet recharge is Rs. ${_fixedRechargeAmount.toStringAsFixed(0)}",
+                      );
                       return;
                     }
                     _startRazorpayPayment(controller, amount);
@@ -215,13 +217,30 @@ class _WalletScreenState extends State<WalletScreen> {
             'contact': user.phone ?? '',
             'email': user.email ?? '',
           },
-          'method': {
-            'upi': true,
-            'card': true,
-            'netbanking': false,
-            'wallet': false,
-            'emi': false,
-            'paylater': false,
+          // Razorpay Standard Checkout uses config.display.blocks to
+          // control visible payment-method groups. The top-level "method"
+          // option is only a single-method preselection string, not a map.
+          'config': {
+            'display': {
+              'blocks': {
+                'upi': {
+                  'name': 'UPI',
+                  'instruments': [
+                    {'method': 'upi'},
+                  ],
+                },
+                'cards': {
+                  'name': 'Debit / Credit Cards',
+                  'instruments': [
+                    {'method': 'card'},
+                  ],
+                },
+              },
+              'sequence': ['block.upi', 'block.cards'],
+              'preferences': {
+                'show_default_blocks': false,
+              },
+            },
           },
         };
 
