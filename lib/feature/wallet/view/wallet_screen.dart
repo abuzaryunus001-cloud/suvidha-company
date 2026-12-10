@@ -217,31 +217,9 @@ class _WalletScreenState extends State<WalletScreen> {
             'contact': user.phone ?? '',
             'email': user.email ?? '',
           },
-          // Razorpay Standard Checkout uses config.display.blocks to
-          // control visible payment-method groups. The top-level "method"
-          // option is only a single-method preselection string, not a map.
-          'config': {
-            'display': {
-              'blocks': {
-                'upi': {
-                  'name': 'UPI',
-                  'instruments': [
-                    {'method': 'upi'},
-                  ],
-                },
-                'cards': {
-                  'name': 'Debit / Credit Cards',
-                  'instruments': [
-                    {'method': 'card'},
-                  ],
-                },
-              },
-              'sequence': ['block.upi', 'block.cards'],
-              'preferences': {
-                'show_default_blocks': false,
-              },
-            },
-          },
+          // Keep Razorpay Standard Flutter Checkout native. Payment
+          // method visibility is controlled by the Razorpay account's
+          // Checkout Payment Configuration, not web-only display blocks.
         };
 
         razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, (
