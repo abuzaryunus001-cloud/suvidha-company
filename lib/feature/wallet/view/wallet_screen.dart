@@ -223,26 +223,6 @@ class _WalletScreenState extends State<WalletScreen> {
             'emi': false,
             'paylater': false,
           },
-          'config': {
-            'display': {
-              'blocks': {
-                'upi': {
-                  'name': 'UPI (Google Pay, PhonePe, Paytm)',
-                  'instruments': [
-                    {'method': 'upi', 'flows': ['intent', 'collect', 'qr']}
-                  ]
-                },
-                'card': {
-                  'name': 'Debit / Credit Cards',
-                  'instruments': [
-                    {'method': 'card'}
-                  ]
-                }
-              },
-              'sequence': ['block.upi', 'block.card'],
-              'preferences': {'show_default_blocks': false}
-            }
-          },
         };
 
         razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, (
