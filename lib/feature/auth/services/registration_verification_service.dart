@@ -69,7 +69,7 @@ class RegistrationVerificationService {
       Map<String, dynamic> payload,
       ) async {
     try {
-      final response = await _api.postData(path, payload);
+      final response = await _api.postData(path, payload, sensitive: true);
       final dynamic raw = response.body;
       final Map<String, dynamic> body = raw is Map
           ? Map<String, dynamic>.from(raw)
@@ -82,26 +82,43 @@ class RegistrationVerificationService {
 
       String code = (body['response_code'] ?? '').toString();
       final dynamic errors = body['errors'];
-      if (code.isEmpty && errors is List && errors.isNotEmpty &&
-          errors.first is Map) {
-        code = (errors.first['error_code'] ?? '').toString();
+      String? errorMessage;
+      if (errors is List && errors.isNotEmpty && errors.first is Map) {
+        final firstError = Map<String, dynamic>.from(errors.first as Map);
+        if (code.isEmpty) {
+          code = (firstError['error_code'] ?? '').toString();
+        }
+        errorMessage = (firstError['message'] ?? '').toString().trim();
       }
 
-      final message = (body['message'] ??
-          response.statusText ??
-          'Request failed. Please try again.')
-          .toString();
+      final statusCode = response.statusCode ?? 0;
+      final serverMessage = (errorMessage?.isNotEmpty == true
+              ? errorMessage
+              : body['message'] ?? response.statusText)
+          ?.toString()
+          .trim();
+      final message = statusCode == 200
+          ? (serverMessage?.isNotEmpty == true
+              ? serverMessage!
+              : 'Request completed.')
+          : 'Server response (HTTP $statusCode): '
+              '${serverMessage?.isNotEmpty == true ? serverMessage : 'No error details returned'}';
+
+      // Diagnostic output intentionally excludes request payloads and session tokens.
+      debugPrint('Registration API $path -> HTTP $statusCode; '
+          'code=$code; message=$serverMessage');
 
       return RegVerifyResult(
-        ok: response.statusCode == 200,
+        ok: statusCode == 200,
         message: message,
         code: code,
         data: data,
       );
-    } catch (_) {
+    } catch (e) {
+      debugPrint('Registration API $path network exception: ${e.runtimeType}');
       return const RegVerifyResult(
         ok: false,
-        message: 'Unable to connect to the server. Please try again.',
+        message: 'Unable to connect to the server. Please check your internet and try again.',
         code: 'network_error',
       );
     }

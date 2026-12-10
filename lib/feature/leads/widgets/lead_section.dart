@@ -15,12 +15,12 @@ class LeadSection extends StatefulWidget {
 
 class _LeadSectionState extends State<LeadSection>
     with WidgetsBindingObserver {
-  static const Duration _pollInterval = Duration(seconds: 5);
-  static const int _pageStep = 3;
+  /// Poll for newly assigned-category leads. Full multi-page refresh is
+  /// handled by [LeadController]; unchanged fingerprints skip rebuilds.
+  static const Duration _pollInterval = Duration(seconds: 8);
   static const double _maxContentWidth = 1200;
 
   Timer? _timer;
-  int _visibleCount = _pageStep;
   int _selectedTab = 0;
 
   @override
@@ -30,28 +30,19 @@ class _LeadSectionState extends State<LeadSection>
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      Get.find<LeadController>().getLeads(1, reload: true);
+      Get.find<LeadController>().refreshAll();
     });
 
-    // Keep the existing live refresh behavior.
     _timer = Timer.periodic(_pollInterval, (_) {
       if (!mounted) return;
-      Get.find<LeadController>().getLeads(
-        1,
-        reload: true,
-        silent: true,
-      );
+      Get.find<LeadController>().refreshAll(silent: true);
     });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
-      Get.find<LeadController>().getLeads(
-        1,
-        reload: true,
-        silent: true,
-      );
+      Get.find<LeadController>().refreshAll(silent: true);
     }
   }
 
@@ -62,20 +53,24 @@ class _LeadSectionState extends State<LeadSection>
     super.dispose();
   }
 
-  Future<void> _showMore(LeadController controller) async {
-    final int target = _visibleCount + _pageStep;
-
-    while ((controller.leadList?.length ?? 0) < target &&
-        controller.hasMore &&
-        !controller.isLoadingMore) {
-      await controller.loadMore();
-    }
-
-    if (mounted) {
-      setState(() {
-        _visibleCount = target;
-      });
-    }
+  List<LeadModel> _filterForTab(List<LeadModel> leads, int tab) {
+    return leads.where((item) {
+      final status =
+          (item.status ?? '').toLowerCase().replaceAll(' ', '_');
+      final assigned =
+          item.servicemanId != null && item.servicemanId!.isNotEmpty;
+      switch (tab) {
+        case 1:
+          return assigned &&
+              ['accepted', 'confirmed', 'assigned'].contains(status);
+        case 2:
+          return ['ongoing', 'in_progress', 'processing'].contains(status);
+        case 3:
+          return status == 'completed';
+        default:
+          return !assigned;
+      }
+    }).toList(growable: false);
   }
 
   @override
@@ -84,7 +79,8 @@ class _LeadSectionState extends State<LeadSection>
       builder: (leadController) {
         final leads = leadController.leadList;
 
-        if (leads == null) {
+        if (leads == null ||
+            (leadController.isLoading && leads.isEmpty)) {
           return const Padding(
             padding: EdgeInsets.all(Dimensions.paddingSizeDefault),
             child: Center(
@@ -97,27 +93,11 @@ class _LeadSectionState extends State<LeadSection>
           return _message(
             leadController.errorMessage ?? 'No new leads right now',
             isError: leadController.errorMessage != null,
-            onRetry: () => leadController.getLeads(1, reload: true),
+            onRetry: () => leadController.refreshAll(),
           );
         }
 
-        final List<LeadModel> tabLeads = leads.where((item) {
-          final status = (item.status ?? '').toLowerCase().replaceAll(' ', '_');
-          final assigned = item.servicemanId != null && item.servicemanId!.isNotEmpty;
-          switch (_selectedTab) {
-            case 1:
-              return assigned && ['accepted', 'confirmed', 'assigned'].contains(status);
-            case 2:
-              return ['ongoing', 'in_progress', 'processing'].contains(status);
-            case 3:
-              return status == 'completed';
-            default:
-              return !assigned;
-          }
-        }).toList();
-        final int shown = tabLeads.length < _visibleCount ? tabLeads.length : _visibleCount;
-        final bool canShowMore = tabLeads.length > shown ||
-            (_selectedTab == 0 && leadController.hasMore);
+        final List<LeadModel> tabLeads = _filterForTab(leads, _selectedTab);
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -127,58 +107,56 @@ class _LeadSectionState extends State<LeadSection>
               _message(
                 leadController.errorMessage!,
                 isError: true,
-                onRetry: () => leadController.getLeads(1, reload: true),
+                onRetry: () => leadController.refreshAll(),
               ),
-
-            // A centered content area keeps cards aligned on wider screens.
-            Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxWidth: _maxContentWidth,
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: Dimensions.paddingSizeSmall,
-                  ),
-                  child: ListView.separated(
-                    itemCount: shown,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    padding: EdgeInsets.zero,
-                    separatorBuilder: (_, __) => const SizedBox(height: 14),
-                    itemBuilder: (context, index) {
-                      final lead = tabLeads[index];
-                      return LeadCard(
-                        key: ValueKey('lead_${lead.id}'),
-                        lead: lead,
-                      );
-                    },
-                  ),
-                ),
-              ),
-            ),
-
-            if (canShowMore)
+            if (tabLeads.isEmpty)
+              _message(
+                _selectedTab == 0
+                    ? 'No new leads right now'
+                    : 'No leads in this status',
+                isError: false,
+              )
+            else
               Center(
-                child: leadController.isLoadingMore
-                    ? const Padding(
-                        padding: EdgeInsets.all(12),
-                        child: SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                      )
-                    : Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        child: TextButton.icon(
-                          onPressed: () => _showMore(leadController),
-                          icon: const Icon(Icons.expand_more),
-                          label: const Text('Show more leads'),
-                        ),
-                      ),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: _maxContentWidth,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: Dimensions.paddingSizeSmall,
+                    ),
+                    child: ListView.separated(
+                      itemCount: tabLeads.length,
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      padding: EdgeInsets.zero,
+                      separatorBuilder: (_, __) =>
+                          const SizedBox(height: 14),
+                      itemBuilder: (context, index) {
+                        final lead = tabLeads[index];
+                        return RepaintBoundary(
+                          child: LeadCard(
+                            key: ValueKey('lead_${lead.id}'),
+                            lead: lead,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
               ),
-
+            if (leadController.isRefreshingAll && !leadController.isLoading)
+              const Padding(
+                padding: EdgeInsets.only(top: 8, bottom: 4),
+                child: Center(
+                  child: SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+              ),
             const SizedBox(height: Dimensions.paddingSizeDefault),
           ],
         );
@@ -187,20 +165,7 @@ class _LeadSectionState extends State<LeadSection>
   }
 
   Widget _buildStatusTabs(List<LeadModel> leads) {
-    int countFor(int tab) => leads.where((item) {
-      final status = (item.status ?? '').toLowerCase().replaceAll(' ', '_');
-      final assigned = item.servicemanId != null && item.servicemanId!.isNotEmpty;
-      switch (tab) {
-        case 1:
-          return assigned && ['accepted', 'confirmed', 'assigned'].contains(status);
-        case 2:
-          return ['ongoing', 'in_progress', 'processing'].contains(status);
-        case 3:
-          return status == 'completed';
-        default:
-          return !assigned;
-      }
-    }).length;
+    int countFor(int tab) => _filterForTab(leads, tab).length;
 
     const labels = ['New Leads', 'Assigned', 'In Progress', 'Completed'];
     return SizedBox(
@@ -214,28 +179,31 @@ class _LeadSectionState extends State<LeadSection>
           final selected = _selectedTab == index;
           return InkWell(
             borderRadius: BorderRadius.circular(24),
-            onTap: () => setState(() {
-              _selectedTab = index;
-              _visibleCount = _pageStep;
-            }),
+            onTap: () => setState(() => _selectedTab = index),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 180),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
               decoration: BoxDecoration(
-                color: selected ? const Color(0xFF0756D9) : const Color(0xFFE8EEF9),
+                color: selected
+                    ? const Color(0xFF0756D9)
+                    : const Color(0xFFE8EEF9),
                 borderRadius: BorderRadius.circular(24),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (selected) ...[
-                    const Icon(Icons.bolt_rounded, color: Colors.white, size: 17),
+                    const Icon(Icons.bolt_rounded,
+                        color: Colors.white, size: 17),
                     const SizedBox(width: 4),
                   ],
                   Text(
                     '${labels[index]} (${countFor(index)})',
                     style: TextStyle(
-                      color: selected ? Colors.white : const Color(0xFF172B4D),
+                      color: selected
+                          ? Colors.white
+                          : const Color(0xFF172B4D),
                       fontWeight: FontWeight.w700,
                       fontSize: 12,
                     ),
@@ -274,9 +242,7 @@ class _LeadSectionState extends State<LeadSection>
           children: [
             Icon(
               isError ? Icons.error_outline : Icons.inbox_outlined,
-              color: isError
-                  ? Colors.red
-                  : const Color(0xFF5B6475),
+              color: isError ? Colors.red : const Color(0xFF5B6475),
             ),
             const SizedBox(width: 10),
             Expanded(child: Text(text)),

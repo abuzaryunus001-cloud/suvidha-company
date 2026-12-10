@@ -5,6 +5,10 @@ class AppConstants {
   static const String appUser = 'SS Partner';
   static const String appVersion = '3.3';
 
+  /// Displayed technician commission on Home. The actual charged rate is
+  /// controlled by the Laravel/admin commission settings, not this constant.
+  static const int technicianCommissionPercent = 20;
+
   /// Flutter SDK: 3.35.1
   static const String baseUrl = 'https://suvidhacompany.in/app';
   static const String firebaseDatabaseUrl = 'https://suvidha-otp-9c9f5-default-rtdb.firebaseio.com/';

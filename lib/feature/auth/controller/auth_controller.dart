@@ -279,8 +279,19 @@ class AuthController extends GetxController implements GetxService {
   ZoneModel? get selectedZone => _selectedZone;
   SignUpProviderModel? _selectedProvider;
   SignUpProviderModel? get selectedProvider => _selectedProvider;
-  String _selectedIdentityType = 'nid';
+  /// Registration `identity_type` values the API accepts (`in` rule).
+  /// Aadhaar is a national ID, so it is stored as `nid`. The API rejects `aadhaar`.
+  static const String aadhaarIdentityType = 'nid';
+  static const Set<String> acceptedIdentityTypes = {
+    'passport',
+    'driving_license',
+    'nid',
+  };
+
+  String _selectedIdentityType = aadhaarIdentityType;
   String get selectedIdentityType => _selectedIdentityType;
+  bool get hasAcceptedIdentityType =>
+      acceptedIdentityTypes.contains(_selectedIdentityType);
   XFile? _profileImage;
   XFile? get profileImage => _profileImage;
   List<XFile> _identityImages = [];
@@ -358,6 +369,7 @@ class AuthController extends GetxController implements GetxService {
   }
 
   void setIdentityType(String type) {
+    if (!acceptedIdentityTypes.contains(type)) return;
     _selectedIdentityType = type;
     update();
   }
@@ -391,7 +403,7 @@ class AuthController extends GetxController implements GetxService {
     _providerList = null;
     _profileImage = null;
     _identityImages = [];
-    _selectedIdentityType = 'nid';
+    _selectedIdentityType = aadhaarIdentityType;
     _isZoneLoading = false;
     _isProviderLoading = false;
   }

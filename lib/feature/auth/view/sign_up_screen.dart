@@ -749,17 +749,19 @@ class _SignUpScreenState extends State<SignUpScreen> {
           label: 'ID Type',
           child: DropdownButtonHideUnderline(
             child: DropdownButton<String>(
-              value: 'aadhaar',
+              value: AuthController.aadhaarIdentityType,
               isExpanded: true,
               isDense: true,
               items: [
                 DropdownMenuItem<String>(
-                  value: 'aadhaar',
+                  value: AuthController.aadhaarIdentityType,
                   child: Text('Aadhaar Card',
                       style: robotoMedium.copyWith(fontSize: 13)),
                 ),
               ],
-              onChanged: null,
+              onChanged: (value) {
+                if (value != null) authController.setIdentityType(value);
+              },
             ),
           ),
         ),
@@ -1861,6 +1863,9 @@ class _SignUpScreenState extends State<SignUpScreen> {
       showCustomSnackBar(
           'Please complete payment and both verifications first.',
           type: ToasterMessageType.info);
+    } else if (!authController.hasAcceptedIdentityType) {
+      showCustomSnackBar('The selected identity type is invalid.',
+          type: ToasterMessageType.info);
     } else {
       Map<String, String> body = {
         'registration_session_token': _sessionToken!,
@@ -1870,7 +1875,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
         'email': email,
         'password': password,
         'confirm_password': confirmPassword,
-        'identity_type': 'aadhaar',
+        'identity_type': authController.selectedIdentityType,
         'identity_number': identityNumber,
         'provider_id': authController.selectedProvider!.id!,
       };

@@ -5,7 +5,15 @@ class LeadRepo {
   final ApiClient apiClient;
   LeadRepo({required this.apiClient});
 
-  Future<Response> getLeads({required int offset, String status = 'all'}) async {
-    return await apiClient.getData('${AppConstants.getLeadsUrl}?limit=10&offset=$offset&status=$status');
+  /// Backend filters leads to the logged-in serviceman's subscribed
+  /// categories. [limit] is the page size; the controller fetches every page.
+  Future<Response> getLeads({
+    required int offset,
+    String status = 'all',
+    int limit = 100,
+  }) async {
+    return await apiClient.getData(
+      '${AppConstants.getLeadsUrl}?limit=$limit&offset=$offset&status=$status',
+    );
   }
 }

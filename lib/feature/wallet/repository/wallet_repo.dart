@@ -24,6 +24,10 @@ class WalletRepo {
   }
 
   Future<Response> verifyRazorpayPayment(Map<String, dynamic> data) async {
-    return await apiClient.postData(AppConstants.walletRazorpayVerifyUrl, data);
+    return await apiClient.postData(
+      AppConstants.walletRazorpayVerifyUrl,
+      data,
+      sensitive: true,
+    );
   }
 }

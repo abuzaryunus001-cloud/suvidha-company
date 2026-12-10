@@ -1,4 +1,3 @@
-
 import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
@@ -14,7 +13,7 @@ class LeadController extends GetxController implements GetxService {
   LeadController({required this.leadRepo});
 
   final LinkedHashMap<String, LeadModel> _leadMap =
-  LinkedHashMap<String, LeadModel>();
+      LinkedHashMap<String, LeadModel>();
 
   List<LeadModel>? _leadList;
   List<LeadModel>? get leadList => _leadList;
@@ -24,6 +23,10 @@ class LeadController extends GetxController implements GetxService {
 
   bool _isLoadingMore = false;
   bool get isLoadingMore => _isLoadingMore;
+
+  bool _isRefreshingAll = false;
+  bool get isRefreshingAll => _isRefreshingAll;
+  bool _refreshInFlight = false;
 
   String? _errorMessage;
   String? get errorMessage => _errorMessage;
@@ -36,20 +39,68 @@ class LeadController extends GetxController implements GetxService {
 
   int _requestToken = 0;
 
-  // Previous first-page open leads.
+  /// Fingerprint of the last published list – silent polls skip rebuilds when
+  /// nothing changed (important when many leads are on screen).
+  String _listFingerprint = '';
+
+  // Previous first-page open leads (for stop-ring when another tech accepts).
   final Set<String> _firstPageOpenLeadIds = <String>{};
 
-  // A serviceman is assigned if ID is non-null and non-empty.
   bool _isAssigned(LeadModel lead) {
-    return lead.servicemanId != null &&
-        lead.servicemanId!.trim().isNotEmpty;
+    return lead.servicemanId != null && lead.servicemanId!.trim().isNotEmpty;
   }
 
+  String _fingerprintFor(Iterable<LeadModel> leads) {
+    final buffer = StringBuffer();
+    for (final lead in leads) {
+      buffer
+        ..write(lead.id)
+        ..write('|')
+        ..write(lead.status)
+        ..write('|')
+        ..write(lead.servicemanId)
+        ..write('|')
+        ..write(lead.amount)
+        ..write(';');
+    }
+    return buffer.toString();
+  }
+
+  List<LeadModel> _parseLeads(dynamic rawData) {
+    final List<LeadModel> incoming = <LeadModel>[];
+    if (rawData is! List) return incoming;
+
+    for (final dynamic item in rawData) {
+      try {
+        if (item is Map) {
+          final LeadModel lead = LeadModel.fromJson(
+            Map<String, dynamic>.from(item),
+          );
+          if (lead.id != null) {
+            incoming.add(lead);
+          }
+        }
+      } catch (e) {
+        if (kDebugMode) {
+          debugPrint('Lead parse error: $e');
+        }
+      }
+    }
+    return incoming;
+  }
+
+  /// Loads every paginated page of leads for the logged-in serviceman.
+  /// The API already scopes results to subscribed categories.
   Future<void> getLeads(
-      int offset, {
-        bool reload = false,
-        bool silent = false,
-      }) async {
+    int offset, {
+    bool reload = false,
+    bool silent = false,
+    bool fetchAllPages = true,
+  }) async {
+    if (_refreshInFlight && reload && fetchAllPages && offset == 1) {
+      return;
+    }
+
     if (!reload && _leadList != null && offset != 1 && _isLoadingMore) {
       return;
     }
@@ -60,6 +111,15 @@ class LeadController extends GetxController implements GetxService {
 
     final int token = ++_requestToken;
     final bool isFirstPage = offset == 1;
+    final bool loadAll = isFirstPage && fetchAllPages;
+    bool listChanged = true;
+
+    if (loadAll) {
+      _refreshInFlight = true;
+      if (!silent) {
+        _isRefreshingAll = true;
+      }
+    }
 
     if (isFirstPage) {
       if (!silent) {
@@ -72,106 +132,18 @@ class LeadController extends GetxController implements GetxService {
     }
 
     try {
-      final Response response = await leadRepo.getLeads(offset: offset);
-
-      if (token != _requestToken) return;
-
-      if (response.statusCode == 200) {
-        final dynamic content =
-        response.body is Map ? response.body['content'] : null;
-
-        final dynamic rawData =
-        content is Map ? content['data'] : null;
-
-        final List<LeadModel> incoming = <LeadModel>[];
-
-        if (rawData is List) {
-          for (final dynamic item in rawData) {
-            try {
-              if (item is Map) {
-                final LeadModel lead = LeadModel.fromJson(
-                  Map<String, dynamic>.from(item),
-                );
-
-                if (lead.id != null) {
-                  incoming.add(lead);
-                }
-              }
-            } catch (e) {
-              if (kDebugMode) {
-                debugPrint('Lead parse error: $e');
-              }
-            }
-          }
-        }
-
-        if (isFirstPage) {
-          // Map incoming leads by ID.
-          final Map<String, LeadModel> incomingById = {
-            for (final lead in incoming)
-              if (lead.id != null) lead.id!: lead,
-          };
-
-          // Stop ringing only when a previously open lead is
-          // returned by the server as assigned to another serviceman.
-          final bool anotherTechnicianAcceptedLead =
-          _firstPageOpenLeadIds.any((id) {
-            final LeadModel? updatedLead = incomingById[id];
-
-            return updatedLead != null && _isAssigned(updatedLead);
-          });
-
-          if (anotherTechnicianAcceptedLead) {
-            NotificationHelper.stopRinging();
-          }
-
-          // Save currently open leads for the next refresh.
-          final Set<String> currentOpenLeadIds = incoming
-              .where(
-                (lead) => lead.id != null && !_isAssigned(lead),
-          )
-              .map((lead) => lead.id!)
-              .toSet();
-
-          _firstPageOpenLeadIds
-            ..clear()
-            ..addAll(currentOpenLeadIds);
-
-          // First page is the source of truth.
-          _leadMap.clear();
-        }
-
-        for (final LeadModel lead in incoming) {
-          _leadMap[lead.id!] = lead;
-        }
-
-        _leadList = _leadMap.values.toList();
-
-        _offset = offset;
-
-        final dynamic lastPage =
-        content is Map ? content['last_page'] : null;
-
-        _pageSize = int.tryParse('${lastPage ?? 1}') ?? 1;
-
-        _errorMessage = null;
-
-        await _alertForNewLeads(incoming);
+      if (loadAll) {
+        listChanged = await _loadAllPages(token: token, silent: silent);
       } else {
-        _errorMessage =
-        'Could not load leads (code ${response.statusCode})';
-
-        _leadList ??= <LeadModel>[];
-
-        if (!silent) {
-          ApiChecker.checkApi(response);
-        }
+        listChanged =
+            await _loadSinglePage(offset: offset, token: token, silent: silent);
       }
     } catch (e, stackTrace) {
       if (token != _requestToken) return;
 
       _errorMessage = 'Could not load leads';
       _leadList ??= <LeadModel>[];
+      listChanged = true;
 
       if (kDebugMode) {
         debugPrint('Leads API error: $e');
@@ -180,43 +152,203 @@ class LeadController extends GetxController implements GetxService {
     }
 
     if (token == _requestToken) {
+      final bool wasBusy =
+          _isLoading || _isLoadingMore || _isRefreshingAll;
       _isLoading = false;
       _isLoadingMore = false;
-      update();
+      _isRefreshingAll = false;
+      if (loadAll) {
+        _refreshInFlight = false;
+      }
+      if (!silent || listChanged || wasBusy) {
+        update();
+      }
     }
   }
 
-  Future<void> loadMore() async {
-    if (_isLoadingMore || !hasMore) return;
+  Future<bool> _loadSinglePage({
+    required int offset,
+    required int token,
+    required bool silent,
+  }) async {
+    final Response response = await leadRepo.getLeads(offset: offset);
+    if (token != _requestToken) return false;
 
-    await getLeads(_offset + 1, reload: true);
+    if (response.statusCode != 200) {
+      _errorMessage =
+          'Could not load leads (code ${response.statusCode})';
+      _leadList ??= <LeadModel>[];
+      if (!silent) {
+        ApiChecker.checkApi(response);
+      }
+      return true;
+    }
+
+    final dynamic content =
+        response.body is Map ? response.body['content'] : null;
+    final dynamic rawData = content is Map ? content['data'] : null;
+    final dynamic lastPageRaw =
+        content is Map ? content['last_page'] : null;
+    final List<LeadModel> incoming = _parseLeads(rawData);
+    final int lastPage = int.tryParse('${lastPageRaw ?? 1}') ?? 1;
+
+    if (offset == 1) {
+      _handleFirstPageOpenLeadRinging(incoming);
+      _leadMap.clear();
+    }
+
+    for (final LeadModel lead in incoming) {
+      _leadMap[lead.id!] = lead;
+    }
+
+    final bool changed = _publishList(silent: silent);
+    _offset = offset;
+    _pageSize = lastPage;
+    _errorMessage = null;
+    await _alertForNewLeads(incoming);
+    return changed;
+  }
+
+  Future<bool> _loadAllPages({
+    required int token,
+    required bool silent,
+  }) async {
+    final LinkedHashMap<String, LeadModel> nextMap =
+        LinkedHashMap<String, LeadModel>();
+    final List<LeadModel> firstPageLeads = <LeadModel>[];
+    int page = 1;
+    int lastPage = 1;
+    String? loadError;
+
+    while (page <= lastPage) {
+      if (token != _requestToken) return false;
+
+      final Response response = await leadRepo.getLeads(offset: page);
+      if (token != _requestToken) return false;
+
+      if (response.statusCode != 200) {
+        loadError =
+            'Could not load leads (code ${response.statusCode})';
+        if (!silent) {
+          ApiChecker.checkApi(response);
+        }
+        break;
+      }
+
+      final dynamic content =
+          response.body is Map ? response.body['content'] : null;
+      final dynamic rawData = content is Map ? content['data'] : null;
+      final dynamic lastPageRaw =
+          content is Map ? content['last_page'] : null;
+      lastPage = int.tryParse('${lastPageRaw ?? 1}') ?? 1;
+
+      final List<LeadModel> incoming = _parseLeads(rawData);
+      if (page == 1) {
+        firstPageLeads.addAll(incoming);
+      }
+
+      for (final LeadModel lead in incoming) {
+        // LinkedHashMap overwrite keeps the freshest copy and drops duplicates.
+        nextMap[lead.id!] = lead;
+      }
+
+      page++;
+    }
+
+    if (token != _requestToken) return false;
+
+    if (loadError != null && nextMap.isEmpty) {
+      _errorMessage = loadError;
+      _leadList ??= <LeadModel>[];
+      return true;
+    }
+
+    _handleFirstPageOpenLeadRinging(firstPageLeads);
+
+    _leadMap
+      ..clear()
+      ..addAll(nextMap);
+
+    _offset = lastPage;
+    _pageSize = lastPage;
+    _errorMessage = loadError;
+    final bool changed = _publishList(silent: silent);
+    await _alertForNewLeads(firstPageLeads.isNotEmpty
+        ? firstPageLeads
+        : nextMap.values.toList(growable: false));
+    return changed || loadError != null;
+  }
+
+  void _handleFirstPageOpenLeadRinging(List<LeadModel> firstPageLeads) {
+    final Map<String, LeadModel> incomingById = {
+      for (final lead in firstPageLeads)
+        if (lead.id != null) lead.id!: lead,
+    };
+
+    final bool anotherTechnicianAcceptedLead =
+        _firstPageOpenLeadIds.any((id) {
+      final LeadModel? updatedLead = incomingById[id];
+      return updatedLead != null && _isAssigned(updatedLead);
+    });
+
+    if (anotherTechnicianAcceptedLead) {
+      NotificationHelper.stopRinging();
+    }
+
+    final Set<String> currentOpenLeadIds = firstPageLeads
+        .where((lead) => lead.id != null && !_isAssigned(lead))
+        .map((lead) => lead.id!)
+        .toSet();
+
+    _firstPageOpenLeadIds
+      ..clear()
+      ..addAll(currentOpenLeadIds);
+  }
+
+  /// Returns true when the published list actually changed.
+  bool _publishList({required bool silent}) {
+    final List<LeadModel> next = _leadMap.values.toList(growable: false);
+    final String fingerprint = _fingerprintFor(next);
+
+    if (silent &&
+        _leadList != null &&
+        fingerprint == _listFingerprint) {
+      return false;
+    }
+
+    _listFingerprint = fingerprint;
+    _leadList = next;
+    return true;
+  }
+
+  Future<void> loadMore() async {
+    if (_isLoadingMore || _isRefreshingAll || !hasMore) return;
+    await getLeads(_offset + 1, reload: true, fetchAllPages: false);
+  }
+
+  /// Force a full refresh of every page (Home open / accept / ignore / resume).
+  Future<void> refreshAll({bool silent = false}) async {
+    await getLeads(1, reload: true, silent: silent, fetchAllPages: true);
   }
 
   Future<void> _alertForNewLeads(List<LeadModel> leads) async {
     try {
       final List<LeadModel> open = leads
-          .where(
-            (lead) => lead.id != null && !_isAssigned(lead),
-      )
+          .where((lead) => lead.id != null && !_isAssigned(lead))
           .toList();
 
       await NotificationHelper.alertNewLeads(
         open.map((lead) => lead.id!).toList(),
-        titleFor: (id) {
-          final LeadModel lead =
-          open.firstWhere((item) => item.id == id);
-
-          return (lead.serviceName ?? '').isNotEmpty
-              ? lead.serviceName!
-              : 'New Lead';
-        },
+        titleFor: (_) => NotificationHelper.newLeadTitle,
         bodyFor: (id) {
           final LeadModel lead =
-          open.firstWhere((item) => item.id == id);
-
-          return (lead.notes ?? '').isNotEmpty
-              ? lead.notes!
-              : 'A new service request is available';
+              open.firstWhere((item) => item.id == id);
+          final String category = (lead.serviceName ?? '').trim();
+          // Do not include customer address/phone/notes (may contain PII).
+          if (category.isNotEmpty) {
+            return 'New $category lead is available in your area.';
+          }
+          return 'A new service lead matching your categories is available.';
         },
       );
     } catch (e) {
@@ -226,3 +358,4 @@ class LeadController extends GetxController implements GetxService {
     }
   }
 }
+

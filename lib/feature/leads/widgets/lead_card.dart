@@ -106,7 +106,7 @@ class _LeadCardState extends State<LeadCard> {
           Get.back();
           _guard(() async {
             await Get.find<DashboardController>().acceptBooking(lead.id!);
-            await Get.find<LeadController>().getLeads(1, reload: true);
+            await Get.find<LeadController>().refreshAll();
           });
         },
       ),
@@ -125,7 +125,7 @@ class _LeadCardState extends State<LeadCard> {
           _guard(() async {
             await Get.find<BookingDetailsController>()
                 .ignoreBookingRequest(lead.id!);
-            await Get.find<LeadController>().getLeads(1, reload: true);
+            await Get.find<LeadController>().refreshAll();
           });
         },
       ),
@@ -149,7 +149,7 @@ class _LeadCardState extends State<LeadCard> {
               bookingStatus: 'accepted',
               isSubBooking: false,
             );
-            await Get.find<LeadController>().getLeads(1, reload: true);
+            await Get.find<LeadController>().refreshAll();
           });
         },
       ),
