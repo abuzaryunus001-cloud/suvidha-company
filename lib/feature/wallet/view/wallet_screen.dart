@@ -218,21 +218,29 @@ class _WalletScreenState extends State<WalletScreen> {
           'method': {
             'upi': true,
             'card': true,
-            'netbanking': true,
-            'wallet': true,
+            'netbanking': false,
+            'wallet': false,
+            'emi': false,
+            'paylater': false,
           },
           'config': {
             'display': {
               'blocks': {
                 'upi': {
-                  'name': 'Pay via UPI (Google Pay, PhonePe, Paytm)',
+                  'name': 'UPI (Google Pay, PhonePe, Paytm)',
                   'instruments': [
                     {'method': 'upi', 'flows': ['intent', 'collect', 'qr']}
                   ]
+                },
+                'card': {
+                  'name': 'Debit / Credit Cards',
+                  'instruments': [
+                    {'method': 'card'}
+                  ]
                 }
               },
-              'sequence': ['block.upi'],
-              'preferences': {'show_default_blocks': true}
+              'sequence': ['block.upi', 'block.card'],
+              'preferences': {'show_default_blocks': false}
             }
           },
         };
