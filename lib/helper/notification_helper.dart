@@ -721,12 +721,15 @@ Future<void> myBackgroundMessageHandler(RemoteMessage message) async {
   final String bookingId = (message.data['booking_id'] ?? '').toString();
   if (bookingId.isEmpty) return;
 
-  // Always record the id so a later API refresh does not re-alert.
-  await NotificationHelper.markLeadAlerted(bookingId);
+  // If FCM includes a notification payload, Android displays it in the
+  // system tray automatically. Record it here to suppress a later API duplicate.
+  if (message.notification != null) {
+    await NotificationHelper.markLeadAlerted(bookingId);
+    return;
+  }
 
-  // When FCM already included a notification payload, Android showed the tray
-  // item. Avoid posting a duplicate local notification in that case.
-  if (message.notification != null) return;
+  // For data-only pushes, do NOT pre-mark the ID here.
+  // showNotification() performs the first mark and then posts the local alert.
 
   try {
     final FlutterLocalNotificationsPlugin localNotification =
