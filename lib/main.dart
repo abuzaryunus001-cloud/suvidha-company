@@ -8,6 +8,7 @@ FlutterLocalNotificationsPlugin();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  NotificationHelper.markProcessStarted();
 
   if (ResponsiveHelper.isMobilePhone()) {
     HttpOverrides.global = MyHttpOverrides();
@@ -45,6 +46,12 @@ Future<void> main() async {
       badge: true,
       sound: true,
     );
+    await FirebaseMessaging.instance
+        .setForegroundNotificationPresentationOptions(
+      alert: false,
+      badge: true,
+      sound: false,
+    );
   }
 
   // Dependency initialization
@@ -61,12 +68,16 @@ Future<void> main() async {
     // Check notification that opened the app
     if (GetPlatform.isMobile) {
       final RemoteMessage? remoteMessage =
-      await FirebaseMessaging.instance.getInitialMessage();
+          await FirebaseMessaging.instance.getInitialMessage();
 
       if (remoteMessage != null) {
         body = NotificationHelper.convertNotification(
           remoteMessage.data,
         );
+        final String? bookingId = remoteMessage.data['booking_id']?.toString();
+        if (bookingId != null && bookingId.isNotEmpty) {
+          await NotificationHelper.markLeadAlerted(bookingId);
+        }
       }
     }
   } catch (e) {

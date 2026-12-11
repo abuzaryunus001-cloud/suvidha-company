@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:math';
 import 'dart:async';
 import 'package:demandium_serviceman/common/widgets/demo_reset_dialog_widget.dart';
 import 'package:demandium_serviceman/utils/core_export.dart';
@@ -25,6 +24,21 @@ class NotificationHelper {
   static const String leadSilentChannelId = 'booking_channel_silent_v3';
   static const String leadSoundResource = 'lead_alert';
   static const Duration leadRingDuration = Duration(seconds: 5);
+
+  /// After a cold start, the first API poll would otherwise re-alert leads that
+  /// already produced a system-tray FCM notification while the app was killed.
+  static DateTime? _processStartedAt;
+  static const Duration _coldStartAbsorbWindow = Duration(seconds: 12);
+
+  static void markProcessStarted() {
+    _processStartedAt ??= DateTime.now();
+  }
+
+  static bool get _inColdStartAbsorbWindow {
+    final DateTime? started = _processStartedAt;
+    if (started == null) return false;
+    return DateTime.now().difference(started) < _coldStartAbsorbWindow;
+  }
 
   static Future<bool> isLeadAlertEnabled() async {
     final prefs = await SharedPreferences.getInstance();
@@ -78,6 +92,19 @@ class NotificationHelper {
       return;
     }
 
+    // When the UI is not visible, Android FCM tray + channel sound own the
+    // alert. Only record IDs so the next foreground poll does not duplicate.
+    final AppLifecycleState? lifecycle =
+        WidgetsBinding.instance.lifecycleState;
+    final bool appVisible =
+        lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    if (!appVisible || _inColdStartAbsorbWindow) {
+      for (final String id in openLeadIds) {
+        await markLeadAlerted(id);
+      }
+      return;
+    }
+
     bool shouldRing = false;
     for (final String id in openLeadIds) {
       if (!await markLeadAlerted(id)) continue; // already alerted before
@@ -106,6 +133,9 @@ class NotificationHelper {
   static Future<void> openLeadFromNotification({String? bookingId}) async {
     stopRinging();
     try {
+      if (bookingId != null && bookingId.isNotEmpty) {
+        await markLeadAlerted(bookingId);
+      }
       if (Get.currentRoute != RouteHelper.getInitialRoute()) {
         Get.offAllNamed(RouteHelper.getInitialRoute());
       }
@@ -340,6 +370,10 @@ class NotificationHelper {
             ));
           }
           else if(notificationBody.notificationType=='booking_request'){
+            if (notificationBody.bookingId != null &&
+                notificationBody.bookingId!.isNotEmpty) {
+              await markLeadAlerted(notificationBody.bookingId!);
+            }
             openLeadFromNotification(bookingId: notificationBody.bookingId);
           }
           else if(notificationBody.notificationType=='booking' && notificationBody.bookingId!=null && notificationBody.bookingId!=''){
@@ -497,9 +531,16 @@ class NotificationHelper {
         ),
       ] : null,
     );
-    int randomNumber = Random().nextInt(100);
+    final int notificationId = _stableNotificationId(notificationBody?.bookingId, payload);
     NotificationDetails platformChannelSpecifics = NotificationDetails(android: androidPlatformChannelSpecifics);
-    await fln.show(randomNumber, title, body, platformChannelSpecifics, payload: payload);
+    await fln.show(notificationId, title, body, platformChannelSpecifics, payload: payload);
+  }
+
+  static int _stableNotificationId(String? bookingId, String payload) {
+    final String seed = (bookingId != null && bookingId.isNotEmpty)
+        ? bookingId
+        : payload;
+    return seed.hashCode & 0x7fffffff;
   }
 
   static Future<void> showBigPictureNotificationHiddenLargeIcon(
@@ -564,9 +605,9 @@ class NotificationHelper {
         ),
       ] : null,
     );
-    int randomNumber = Random().nextInt(100);
+    final int notificationId = _stableNotificationId(notificationBody?.bookingId, playLoad);
     final NotificationDetails platformChannelSpecifics = NotificationDetails(android: androidPlatformChannelSpecifics);
-    await fln.show(randomNumber, title, body, platformChannelSpecifics, payload: playLoad);
+    await fln.show(notificationId, title, body, platformChannelSpecifics, payload: playLoad);
   }
 
   static Future<String> _downloadAndSaveFile(String url, String fileName) async {
@@ -655,6 +696,7 @@ Future<void> myBackgroundMessageHandler(RemoteMessage message) async {
   // Firebase and Flutter plugins must be initialized in the FCM background isolate.
   WidgetsFlutterBinding.ensureInitialized();
   DartPluginRegistrant.ensureInitialized();
+  NotificationHelper.markProcessStarted();
 
   try {
     await Firebase.initializeApp(
@@ -674,29 +716,37 @@ Future<void> myBackgroundMessageHandler(RemoteMessage message) async {
     debugPrint('FCM background message: ${message.data}');
   }
 
-  if (message.data['type'] != 'booking_request') return;
+  final String type = (message.data['type'] ?? '').toString();
+  if (type != 'booking_request') return;
   final String bookingId = (message.data['booking_id'] ?? '').toString();
   if (bookingId.isEmpty) return;
 
+  // Always record the id so a later API refresh does not re-alert.
+  await NotificationHelper.markLeadAlerted(bookingId);
+
+  // When FCM already included a notification payload, Android showed the tray
+  // item. Avoid posting a duplicate local notification in that case.
+  if (message.notification != null) return;
+
   try {
     final FlutterLocalNotificationsPlugin localNotification =
-    FlutterLocalNotificationsPlugin();
+        FlutterLocalNotificationsPlugin();
     const InitializationSettings settings = InitializationSettings(
       android: AndroidInitializationSettings('notification_icon'),
       iOS: DarwinInitializationSettings(),
     );
     await localNotification.initialize(settings);
 
-    // Ensure booking_request always posts on a silent channel. The app plays
-    // the custom ringtone itself and stops it after 5 seconds / user action.
     final AndroidFlutterLocalNotificationsPlugin? androidPlugin =
-    localNotification.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
+        localNotification.resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>();
+    await androidPlugin?.requestNotificationsPermission();
     await androidPlugin?.createNotificationChannel(
       const AndroidNotificationChannel(
         NotificationHelper.leadSilentChannelId,
         'Booking Alert (Silent)',
-        description: 'Silent lead notifications when lead alerts are disabled or handled in foreground',
+        description:
+            'Silent lead notifications when lead alerts are disabled or handled in foreground',
         importance: Importance.max,
         playSound: false,
         enableVibration: false,
@@ -706,10 +756,13 @@ Future<void> myBackgroundMessageHandler(RemoteMessage message) async {
       const AndroidNotificationChannel(
         NotificationHelper.leadSoundChannelId,
         'New Lead Alert',
-        description: '3-5 second sound for new leads in background or when the app is closed',
+        description:
+            '3-5 second sound for new leads in background or when the app is closed',
         importance: Importance.max,
         playSound: true,
-        sound: RawResourceAndroidNotificationSound(NotificationHelper.leadSoundResource),
+        sound: RawResourceAndroidNotificationSound(
+          NotificationHelper.leadSoundResource,
+        ),
       ),
     );
 
