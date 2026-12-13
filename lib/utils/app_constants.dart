@@ -19,6 +19,8 @@ class AppConstants {
   static const String regSessionUrl = '/api/v1/serviceman/registration/session';
   static const String regMobileOtpSendUrl = '/api/v1/serviceman/registration/send-otp';
   static const String regMobileOtpVerifyUrl = '/api/v1/serviceman/registration/verify-otp';
+  static const String regEmailOtpSendUrl = '/api/v1/serviceman/registration/send-email-otp';
+  static const String regEmailOtpVerifyUrl = '/api/v1/serviceman/registration/verify-email-otp';
   static const String regPaymentCreateOrderUrl = '/api/v1/serviceman/registration/payment/create-order';
   static const String regPaymentVerifyUrl = '/api/v1/serviceman/registration/payment/verify';
   static const String providersUrl = '/api/v1/serviceman/auth/providers';

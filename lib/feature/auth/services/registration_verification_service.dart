@@ -46,6 +46,15 @@ class RegistrationVerificationService {
         'otp': otp,
       });
 
+  Future<RegVerifyResult> sendEmailOtp(String email) =>
+      _post('$_base/send-email-otp', {'email': email});
+
+  Future<RegVerifyResult> verifyEmailOtp(String email, String otp) =>
+      _post('$_base/verify-email-otp', {
+        'email': email,
+        'otp': otp,
+      });
+
   Future<RegVerifyResult> createPaymentOrder(String token) =>
       _post('$_base/payment/create-order', {
         'session_token': token,
