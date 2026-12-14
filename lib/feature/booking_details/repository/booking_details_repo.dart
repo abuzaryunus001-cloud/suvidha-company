@@ -114,4 +114,28 @@ class BookingDetailsRepo {
       },
     );
   }
+
+  Future<Response> submitCancellationRequest({
+    required String bookingId,
+    required String reason,
+    String? customReason,
+    bool isSubBooking = false,
+  }) async {
+    return await apiClient.postData(
+      AppConstants.bookingCancellationRequestUrl,
+      {
+        "booking_id": bookingId,
+        "reason": reason,
+        if (customReason != null && customReason.trim().isNotEmpty)
+          "custom_reason": customReason.trim(),
+        "is_sub_booking": isSubBooking ? 1 : 0,
+      },
+    );
+  }
+
+  Future<Response> getCancellationStatus(String bookingId) async {
+    return await apiClient.getData(
+      '${AppConstants.bookingCancellationStatusUrl}$bookingId',
+    );
+  }
 }

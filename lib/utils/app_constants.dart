@@ -46,6 +46,10 @@ class AppConstants {
       '/api/v1/serviceman/booking/request-ignore/';
   static const String bookingOTPNotificationUri =
       '/api/v1/serviceman/booking/opt/notification-send';
+  static const String bookingCancellationRequestUrl =
+      '/api/v1/serviceman/booking/cancellation-request';
+  static const String bookingCancellationStatusUrl =
+      '/api/v1/serviceman/booking/cancellation-status/';
   static const String updateLocationUrl =
       '/api/v1/serviceman/update-location';
   static const String forgetPasswordUrl = '/api/v1/serviceman/forgot-password';

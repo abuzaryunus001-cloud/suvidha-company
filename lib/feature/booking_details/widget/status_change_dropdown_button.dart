@@ -15,10 +15,9 @@ class StatusChangeDropdownButton extends StatelessWidget {
 
       List<String> statusList = [];
       for (var element in bookingDetailsController.statusTypeList) {
-        statusList.add(element);
-      }
-      if(isSubBooking && bookingDetails.isPaid ==1 && statusList.contains("canceled")){
-        // statusList.remove("canceled");
+        if (element != "canceled") {
+          statusList.add(element);
+        }
       }
 
       bool showOtpRequest = bookingDetailsController.dropDownValue == "ongoing" &&

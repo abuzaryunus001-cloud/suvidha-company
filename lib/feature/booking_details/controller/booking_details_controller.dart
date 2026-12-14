@@ -2,6 +2,7 @@
 import 'package:get/get.dart';
 import 'package:demandium_serviceman/utils/core_export.dart';
 import 'package:demandium_serviceman/helper/location_tracker_helper.dart';
+import 'package:demandium_serviceman/feature/booking_details/model/cancellation_request_model.dart';
 
 class BookingDetailsController extends GetxController
     implements GetxService {
@@ -24,6 +25,15 @@ class BookingDetailsController extends GetxController
   // Tracks which booking status action is currently being submitted.
   String _updatingStatus = '';
   String get updatingStatus => _updatingStatus;
+
+  CancellationRequestModel? _cancellationRequest;
+  CancellationRequestModel? get cancellationRequest => _cancellationRequest;
+
+  bool _isSubmittingCancellation = false;
+  bool get isSubmittingCancellation => _isSubmittingCancellation;
+
+  bool get hasPendingCancellationRequest =>
+      _cancellationRequest?.status == CancellationRequestStatus.pending;
 
   bool isUpdatingStatus(String status) {
     return _isUpdate && _updatingStatus == status;
@@ -108,6 +118,7 @@ class BookingDetailsController extends GetxController
       }
 
       _hideCanceledOption();
+      await fetchCancellationStatus(bookingID);
     } else {
       ApiChecker.checkApi(response);
     }
@@ -206,6 +217,18 @@ class BookingDetailsController extends GetxController
               ?.bookingDetailsContent
               ?.bookingStatus ??
               '';
+
+      // Prevent direct technician cancellation; must go through Admin approval.
+      if (bookingStatus == 'canceled') {
+        _isUpdate = false;
+        _updatingStatus = '';
+        update();
+        showCustomSnackBar(
+          'Direct cancellation is disabled. Please submit a cancellation request for Admin approval.',
+          type: ToasterMessageType.info,
+        );
+        return false;
+      }
 
       if (bookingStatus == 'ongoing' &&
           currentStatus == 'canceled') {
@@ -464,6 +487,80 @@ class BookingDetailsController extends GetxController
         BookingDetailsTabControllerState.bookingDetails;
 
     _bookingDetails = null;
+    _cancellationRequest = null;
+  }
+
+  void setCancellationRequest(CancellationRequestModel? request) {
+    _cancellationRequest = request;
+    update();
+  }
+
+  Future<bool> submitCancellationRequest({
+    required String bookingId,
+    required String reason,
+    String? customReason,
+    bool isSubBooking = false,
+  }) async {
+    if (hasPendingCancellationRequest) {
+      showCustomSnackBar(
+        'Cancellation approval is already pending for this lead.',
+        type: ToasterMessageType.info,
+      );
+      return false;
+    }
+
+    _isSubmittingCancellation = true;
+    update();
+
+    try {
+      Response response = await bookingDetailsRepo.submitCancellationRequest(
+        bookingId: bookingId,
+        reason: reason,
+        customReason: customReason,
+        isSubBooking: isSubBooking,
+      );
+
+      if (response.statusCode == 200) {
+        final content = response.body is Map ? response.body['content'] : null;
+        if (content is Map<String, dynamic>) {
+          _cancellationRequest = CancellationRequestModel.fromJson(content);
+        } else {
+          _cancellationRequest = CancellationRequestModel(
+            bookingId: bookingId,
+            reason: reason,
+            customReason: customReason,
+            status: CancellationRequestStatus.pending,
+            requestedAt: DateTime.now(),
+          );
+        }
+        showCustomSnackBar(
+          'Cancellation request submitted for Admin approval.',
+          type: ToasterMessageType.success,
+        );
+        return true;
+      } else {
+        ApiChecker.checkApi(response);
+        return false;
+      }
+    } finally {
+      _isSubmittingCancellation = false;
+      update();
+    }
+  }
+
+  Future<void> fetchCancellationStatus(String bookingId) async {
+    try {
+      Response response = await bookingDetailsRepo.getCancellationStatus(bookingId);
+      if (response.statusCode == 200 && response.body is Map) {
+        final content = response.body['content'];
+        if (content is Map<String, dynamic>) {
+          _cancellationRequest = CancellationRequestModel.fromJson(content);
+          update();
+        }
+      }
+    } catch (_) {
+      // Gracefully ignore if endpoint is not yet available or no request exists.
+    }
   }
 }
 

@@ -1,5 +1,8 @@
 import 'package:get/get.dart';
 import 'package:demandium_serviceman/utils/core_export.dart';
+import 'package:demandium_serviceman/feature/booking_details/model/cancellation_request_model.dart';
+import 'package:demandium_serviceman/feature/booking_details/widget/cancellation_request_dialog.dart';
+import 'package:demandium_serviceman/feature/booking_details/widget/cancellation_status_banner.dart';
 
 class BookingDetailsWidget extends StatefulWidget {
   final String? bookingId;
@@ -510,55 +513,24 @@ class _BookingDetailsWidgetState extends State<BookingDetailsWidget> {
                         ),
                       ),
 
+                      if (bookingDetailsController.cancellationRequest != null &&
+                          bookingDetailsController.cancellationRequest!.status !=
+                              CancellationRequestStatus.none)
+                        CancellationStatusBanner(
+                          request: bookingDetailsController.cancellationRequest!,
+                          customerName:
+                              '${bookingDetails.customer?.firstName ?? ''} ${bookingDetails.customer?.lastName ?? ''}'
+                                  .trim(),
+                          serviceName: null,
+                        ),
+
                       if (bookingDetailsController.statusTypeList
                           .contains("canceled"))
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal:
-                            Dimensions.paddingSizeDefault,
-                            vertical:
-                            Dimensions.paddingSizeExtraSmall,
-                          ),
-                          child: CustomButton(
-                            btnTxt: "Cancel Job",
-                            color: Colors.red,
-                            height: 50,
-                            radius: 12,
-                            isLoading:
-                            bookingDetailsController.isUpdatingStatus('canceled'),
-                            onPressed: () {
-                              Get.dialog(
-                                ConfirmationDialog(
-                                  icon: Images.warning,
-                                  title:
-                                  'are_you_sure_to_cancel_this_booking'
-                                      .tr,
-                                  description:
-                                  'once_you_cancel_the_request'
-                                      .tr,
-                                  yesButtonColor: Theme.of(
-                                    context,
-                                  ).colorScheme.error,
-                                  onYesPressed: () {
-                                    Get.back();
-                                    bookingDetailsController
-                                        .setSelectedValue(
-                                      'canceled',
-                                    );
-                                    bookingDetailsController
-                                        .changeBookingStatus(
-                                      bookingId: bookingDetails
-                                          .id
-                                          .toString(),
-                                      bookingStatus: 'canceled',
-                                      isSubBooking:
-                                      widget.isSubBooking,
-                                    );
-                                  },
-                                ),
-                              );
-                            },
-                          ),
+                        _buildCancelLeadButton(
+                          context,
+                          bookingDetailsController,
+                          bookingDetails,
+                          widget.isSubBooking,
                         ),
                     ] else if (bookingDetails.bookingStatus ==
                         "ongoing") ...[
@@ -630,55 +602,24 @@ class _BookingDetailsWidgetState extends State<BookingDetailsWidget> {
                         ),
                       ),
 
+                      if (bookingDetailsController.cancellationRequest != null &&
+                          bookingDetailsController.cancellationRequest!.status !=
+                              CancellationRequestStatus.none)
+                        CancellationStatusBanner(
+                          request: bookingDetailsController.cancellationRequest!,
+                          customerName:
+                              '${bookingDetails.customer?.firstName ?? ''} ${bookingDetails.customer?.lastName ?? ''}'
+                                  .trim(),
+                          serviceName: null,
+                        ),
+
                       if (bookingDetailsController.statusTypeList
                           .contains("canceled"))
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal:
-                            Dimensions.paddingSizeDefault,
-                            vertical:
-                            Dimensions.paddingSizeExtraSmall,
-                          ),
-                          child: CustomButton(
-                            btnTxt: "Cancel Job",
-                            color: Colors.red,
-                            height: 50,
-                            radius: 12,
-                            isLoading:
-                            bookingDetailsController.isUpdatingStatus('canceled'),
-                            onPressed: () {
-                              Get.dialog(
-                                ConfirmationDialog(
-                                  icon: Images.warning,
-                                  title:
-                                  'are_you_sure_to_cancel_this_booking'
-                                      .tr,
-                                  description:
-                                  'once_you_cancel_the_request'
-                                      .tr,
-                                  yesButtonColor: Theme.of(
-                                    context,
-                                  ).colorScheme.error,
-                                  onYesPressed: () {
-                                    Get.back();
-                                    bookingDetailsController
-                                        .setSelectedValue(
-                                      'canceled',
-                                    );
-                                    bookingDetailsController
-                                        .changeBookingStatus(
-                                      bookingId: bookingDetails
-                                          .id
-                                          .toString(),
-                                      bookingStatus: 'canceled',
-                                      isSubBooking:
-                                      widget.isSubBooking,
-                                    );
-                                  },
-                                ),
-                              );
-                            },
-                          ),
+                        _buildCancelLeadButton(
+                          context,
+                          bookingDetailsController,
+                          bookingDetails,
+                          widget.isSubBooking,
                         ),
                     ],
                     const SizedBox(
@@ -758,4 +699,49 @@ class BookingEmptyScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+Widget _buildCancelLeadButton(
+  BuildContext context,
+  BookingDetailsController controller,
+  dynamic bookingDetails,
+  bool isSubBooking,
+) {
+  final isPending = controller.hasPendingCancellationRequest;
+  final isApproved = controller.cancellationRequest?.status ==
+      CancellationRequestStatus.approved;
+
+  if (isPending || isApproved) {
+    return const SizedBox.shrink();
+  }
+
+  return Padding(
+    padding: const EdgeInsets.symmetric(
+      horizontal: Dimensions.paddingSizeDefault,
+      vertical: Dimensions.paddingSizeExtraSmall,
+    ),
+    child: CustomButton(
+      btnTxt: "Cancel Lead",
+      color: Colors.red,
+      height: 50,
+      radius: 12,
+      isLoading: controller.isSubmittingCancellation,
+      onPressed: () {
+        showDialog(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => CancellationRequestDialog(
+            onSubmit: (reason, customReason) {
+              return controller.submitCancellationRequest(
+                bookingId: bookingDetails.id.toString(),
+                reason: reason,
+                customReason: customReason,
+                isSubBooking: isSubBooking,
+              );
+            },
+          ),
+        );
+      },
+    ),
+  );
 }
